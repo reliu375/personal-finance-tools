@@ -27,14 +27,24 @@
     // ---- Capital gain/loss netting (Schedule D) ----
     const netCapital = netShortTerm + netLongTerm;
     const lossLimit = byStatus(p.capitalLossLimit, status);
-    let capitalGainIncluded, netCapitalGain, lossCarryforward = 0;
+    let capitalGainIncluded, netCapitalGain, lossCarryforward = 0, carryShort = 0, carryLong = 0;
     if (netCapital >= 0) {
       capitalGainIncluded = netCapital;
       netCapitalGain = clamp0(Math.min(netLongTerm, netCapital)); // taxed at preferential rates
     } else {
       capitalGainIncluded = -Math.min(lossLimit, -netCapital);
       netCapitalGain = 0;
-      lossCarryforward = -netCapital - Math.min(lossLimit, -netCapital);
+      const deduction = Math.min(lossLimit, -netCapital);
+      lossCarryforward = -netCapital - deduction;
+      // Capital Loss Carryover Worksheet: the deduction uses up short-term loss first.
+      if (netShortTerm < 0 && netLongTerm < 0) {
+        carryShort = clamp0(-netShortTerm - deduction);
+        carryLong = -netLongTerm - clamp0(deduction + netShortTerm);
+      } else if (netShortTerm < 0) {
+        carryShort = lossCarryforward;
+      } else {
+        carryLong = lossCarryforward;
+      }
     }
 
     const agi = wages + retirementIncome + interest + ordinaryDividends + capitalGainIncluded;
@@ -93,6 +103,7 @@
     return {
       wages, retirementIncome, interest, ordinaryDividends, qualifiedDividends,
       netShortTerm, netLongTerm, capitalGainIncluded, netCapitalGain, lossCarryforward,
+      lossCarryforwardShortTerm: carryShort, lossCarryforwardLongTerm: carryLong,
       agi, magi,
       standard, itemized, itemizedBeforeLimit, itemizedReduction, salt, saltCap, charityItemized,
       useItemized, deduction, charityForStandard,
