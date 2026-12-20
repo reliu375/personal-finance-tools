@@ -21,6 +21,10 @@
     s.employers = (s.employers || []).map((e) => deepMerge(TP.newEmployer(), e));
     if (!s.employers.length) s.employers = [TP.newEmployer()];
     s.investments.accounts = (s.investments.accounts || []).map((a) => deepMerge(TP.newAccount(), a));
+    // A saved or imported year with no tax figures loaded falls back to the default year.
+    s.taxYear = Number(s.taxYear);
+    if (!TP.availableYears().includes(s.taxYear)) s.taxYear = TP.defaultTaxYear();
+    s.dataYear = Number(s.dataYear) || s.taxYear;
     return s;
   }
   function load() {
@@ -285,14 +289,17 @@
 
   function renderPaymentsAndDeductions() {
     const est = state.estimatedPayments.length
-      ? `<div class="scroll-x"><table class="rows"><thead><tr><th>Date paid</th><th>Amount</th><th></th></tr></thead><tbody>
+      ? `<div class="scroll-x"><table class="rows"><thead><tr><th>Date paid</th><th>Amount</th><th>Counts toward</th><th></th></tr></thead><tbody>
         ${state.estimatedPayments.map((x, j) => `<tr>
           <td>${control(`estimatedPayments.${j}.date`, 'date', x.date, { aria: 'Payment date' })}</td>
           <td>${control(`estimatedPayments.${j}.amount`, 'money', x.amount, { aria: 'Payment amount' })}</td>
+          <td class="vest-status" data-live="est-${j}"></td>
           <td>${removeBtn('remove-est', j, 'Remove payment')}</td></tr>`).join('')}
         </tbody></table></div>`
       : `<p class="empty">None.</p>`;
-    return section('payments', 'Estimated payments', 'Federal 1040-ES payments for this year', `${est}
+    return section('payments', 'Estimated payments', 'Federal 1040-ES payments for this year', `
+        <p class="intro" data-live="est-window"></p>
+        ${est}
         <button type="button" class="link" data-action="add-est">+ Add payment</button>`, state.estimatedPayments.length > 0)
       + section('deductions', 'Deductions', 'Standard vs. itemized is picked for you', `
       <div class="grid">
@@ -342,6 +349,18 @@
       const el = form.querySelector(`[data-live="ret-${j}"]`);
       if (el) el.textContent = x.otherYear ? 'Other year' : money(x.taxable);
     });
+    r.payments.estimatedPayments.forEach((x, j) => {
+      const el = form.querySelector(`[data-live="est-${j}"]`);
+      if (!el) return;
+      el.innerHTML = x.otherYear
+        ? `<span class="badge muted" title="Outside the ${r.year} payment window: not part of this projection">Other year</span>`
+        : `<span class="badge good" title="Counts as a ${r.year} estimated payment">${r.year}</span>`;
+    });
+    const estWindow = form.querySelector('[data-live="est-window"]');
+    if (estWindow) {
+      const w = TP.estimatedPaymentWindow(r.year);
+      estWindow.textContent = `Payments made after ${niceDate(w.after)} through ${niceDate(w.through)} (the due date for the 4th quarter of ${r.year}) count toward ${r.year}. Undated payments count too; others are left out.`;
+    }
     // Summary line on each equity-only source
     r.employers.forEach((e, i) => {
       if (e.kind !== 'equity') return;
@@ -459,7 +478,10 @@
     </dl></details>
     </div>`;
 
-    const warnings = r.warnings.length ? `<div class="card"><h3>Check these</h3>${r.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join('')}</div>` : '';
+    const confirmYear = r.undatedCheck
+      ? `<button type="button" class="link" data-action="confirm-data-year">These are for ${r.year} — hide this note</button>`
+      : '';
+    const warnings = r.warnings.length ? `<div class="card"><h3>Check these</h3>${r.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join('')}${confirmYear}</div>` : '';
     const sources = [...TP.params.federal[r.year].sources, ...((TP.params.states[state.state] || {})[r.year]?.sources || [])];
     const assumptions = `<div class="card"><h3>Assumptions</h3><ul class="plain">${r.assumptions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
       <details class="more"><summary>Sources for the tax figures</summary><ul class="plain">${sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a></li>`).join('')}</ul></details></div>`;
@@ -468,6 +490,8 @@
   }
 
   // ---------- Events ----------
+  // Entries with no date of their own; see dataYear in TP.emptyInput.
+  const UNDATED_PATH = /^(priorYear|espp|deductions)\.|^investments\.(accounts\.\d+\.(?!name$)|carryover)/;
   let pending = null;
   const scheduleResults = () => { clearTimeout(pending); pending = setTimeout(renderResults, 120); };
 
@@ -478,6 +502,8 @@
     let value = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.kind === 'number') value = Number(value);
     setPath(state, path, value);
+    // Editing an undated entry with a year selected means it's now for that year.
+    if (UNDATED_PATH.test(path)) state.dataYear = Number(state.taxYear);
     save();
     scheduleResults();
   });
@@ -518,6 +544,7 @@
     'remove-sale': (j) => state.investments.sales.splice(j, 1),
     'add-est': () => state.estimatedPayments.push(TP.newEstimatedPayment()),
     'remove-est': (j) => state.estimatedPayments.splice(j, 1),
+    'confirm-data-year': () => { state.dataYear = Number(state.taxYear); },
     'load-example': () => {
       if (hasData() && !confirm('Replace what you’ve entered with the example?')) return false;
       state = normalize(TP.exampleInput());

@@ -73,14 +73,17 @@ The tool must not double-count RSU or ESPP income that already appears in paystu
 - Not modeled: the IRA pro-rata calculation (enter the result from Form 8606) and the 10% early-withdrawal penalty
 
 ### Other payments
-- Estimated payments already made (date and amount)
+- Estimated payments already made (date and amount), counted by the payment window under "Tax year" below
 
 ### Deductions and credits
 - Itemized items: state and local tax, mortgage interest, charitable gifts. The tool uses whichever is larger, itemized or standard.
 - New 2025–2028 deductions where they apply: overtime pay, tips, senior deduction
 
 ### Tax year
-- One set of entries; the year picker chooses which year to project. Anything dated outside that year is ignored and listed on the page: a paystub (its YTD totals), pay dates, bonuses, RSU vests, sales and conversions. Undated amounts (e.g. account totals) always count.
+- One set of entries; the year picker chooses which year to project. Anything dated outside that year is ignored and listed on the page: a paystub (its YTD totals), pay dates, bonuses, RSU vests, sales, conversions and estimated payments. Entries with a blank date count toward the selected year.
+- An estimated payment counts toward year Y when it was paid after the previous year's 4th-quarter due date (in January of Y) and on or before Y's own 4th-quarter due date (in January of Y+1). A 4th-quarter payment made in January therefore counts toward the year before. With no figures loaded for the previous year, the window starts after January 15 of Y.
+- Undated amounts (prior-year tax and AGI, investment account totals, loss carryovers, ESPP income, deductions) always count. The page remembers which year they were last entered for. When that isn't the selected year and any of them are filled in, one warning lists them and asks you to check they're for the selected year (prior-year tax and AGI for the year before). It goes away when you edit one of them or choose "These are for <year>". Saved or exported data from before this was added is taken as entered for its own tax year.
+- A saved or imported tax year with no figures loaded switches to the default year: the current year if its figures are loaded, else the latest loaded year.
 
 ## Calculations
 
