@@ -42,9 +42,13 @@
   TP.newAccount = () => ({ name: '', interest: '', ordinaryDividends: '', qualifiedDividends: '', shortTermGains: '', longTermGains: '' });
   const ACCOUNT_FIELDS = ['interest', 'ordinaryDividends', 'qualifiedDividends', 'shortTermGains', 'longTermGains'];
 
-  // Older saves kept one set of investment totals; move them into an account.
+  // Older saves:
+  // - had no dataYear: their undated entries were entered for the year they were saved with;
+  // - kept one set of investment totals: move them into an account.
   TP.migrateInput = (raw) => {
-    if (!raw || typeof raw !== 'object' || !raw.investments) return raw;
+    if (!raw || typeof raw !== 'object') return raw;
+    if (blank(raw.dataYear) && !blank(raw.taxYear)) raw = { ...raw, dataYear: num(raw.taxYear) };
+    if (!raw.investments) return raw;
     const inv = { ...raw.investments };
     const legacy = ACCOUNT_FIELDS.filter((k) => k in inv);
     if (!legacy.length) return raw;
@@ -59,6 +63,9 @@
   TP.emptyInput = () => ({
     version: 1,
     taxYear: TP.defaultTaxYear(),
+    // The tax year the undated entries (prior-year tax, account totals, carryovers,
+    // ESPP, deductions) were last entered or confirmed for. See undatedCheck().
+    dataYear: TP.defaultTaxYear(),
     filingStatus: 'single',
     state: 'WA',
     asOfDate: '',
@@ -99,7 +106,8 @@
     const e = (input.employers || [])[num(v.employer)] || {};
     if (e.kind === 'equity') return 'equity';
     const payDate = e.ytd && e.ytd.payDate;
-    const cutoff = (payDate && inYear(payDate, input.taxYear) ? payDate : '') || asOf;
+    // A paystub from another year has no YTD for this one, so nothing this year is "on" it.
+    const cutoff = payDate ? (inYear(payDate, input.taxYear) ? payDate : '') : asOf;
     return !cutoff || !v.date || v.date > cutoff ? 'projected' : 'paystub';
   }
 
@@ -172,7 +180,7 @@
     const ssOnCheck = ytdSsTax < ssCap ? p.socialSecurity.rate * pcFica : 0;
     const netPerCheck = pcGross - num(pc.retirement) - num(pc.section125) - pcWithheld - ssOnCheck - p.medicare.rate * pcFica;
 
-    const supplemental = bonusTotal + sum(vests, vestValue);
+    const supplemental = bonusTotal + sum(vests.filter((v) => inYear(v.date, input.taxYear)), vestValue);
     if (supplemental > p.supplementalWithholding.threshold) {
       warnings.push(`${label}: supplemental wages (bonus + RSU) exceed $1M this year. Withholding above $1M is a mandatory ${p.supplementalWithholding.over1MRate * 100}%; check the rates on your vests.`);
     }
@@ -203,6 +211,37 @@
       return { ...s, gain, termUsed: term };
     });
     return { rows, shortTerm, longTerm };
+  }
+
+  // An estimated payment counts toward year Y when it's undated, or paid after the
+  // previous year's January (Q4) due date and on or before Y's own Q4 due date.
+  // So a Q4 2026 payment made 2027-01-15 counts for 2026, not 2027.
+  function estimatedPaymentWindow(year) {
+    const prev = TP.params.federal[year - 1];
+    const after = prev && prev.estimatedTaxDueDates ? prev.estimatedTaxDueDates[3] : `${year}-01-15`;
+    return { after, through: TP.params.federal[year].estimatedTaxDueDates[3] };
+  }
+
+  // Undated entries carry over when the tax year changes. If they were last entered
+  // for another year, list the ones that have values so they can be checked.
+  function undatedCheck(input, year) {
+    if (blank(input.dataYear) || num(input.dataYear) === year) return null;
+    const any = (o, keys) => !!o && keys.some((k) => !blank(o[k]));
+    const inv = input.investments || {};
+    const d = input.deductions || {};
+    const fields = [];
+    const prior = any(input.priorYear, ['totalTax', 'agi']);
+    if (prior) fields.push('prior-year tax and AGI');
+    if ((inv.accounts || []).some((a) => any(a, ACCOUNT_FIELDS))) fields.push('investment account totals');
+    if (any(inv, ['carryoverShortTerm', 'carryoverLongTerm'])) fields.push('loss carryovers');
+    if (input.espp && !blank(input.espp.ordinaryIncome)) fields.push('ESPP income');
+    if (any(d, ['saltPaid', 'mortgageInterest', 'charity', 'overtime', 'tips'])) fields.push('deductions');
+    if (!fields.length) return null;
+    const dataYear = num(input.dataYear);
+    return {
+      dataYear, fields,
+      message: `These entries have no date and were last entered for ${dataYear}: ${fields.join(', ')}. They still count, so check they’re for ${year}${prior ? ` (prior-year tax and AGI: for ${year - 1})` : ''}.`,
+    };
   }
 
   // ---------- Main ----------
@@ -281,8 +320,14 @@
     const additionalMedicareWithheld = sum(employers, (e) => e.additionalMedicareWithheld);
     const ssCap = p.socialSecurity.wageBase * p.socialSecurity.rate;
     const excessSocialSecurity = employers.length > 1 ? clamp0(sum(employers, (e) => e.ssTax) - ssCap) : 0;
-    const estimatedPayments = (input.estimatedPayments || []).map((x) => ({ date: x.date, amount: num(x.amount) }));
-    const estimatedTotal = sum(estimatedPayments, (x) => x.amount);
+    const estWindow = estimatedPaymentWindow(year);
+    const estimatedPayments = (input.estimatedPayments || []).map((x) => {
+      const counts = !x.date || (x.date > estWindow.after && x.date <= estWindow.through);
+      return { date: x.date, amount: num(x.amount), otherYear: !counts };
+    });
+    const estimatedTotal = sum(estimatedPayments.filter((x) => !x.otherYear), (x) => x.amount);
+    const estOther = estimatedPayments.filter((x) => x.otherYear).length;
+    if (estOther) warnings.push(`${estOther} estimated payment(s) dated outside ${year}’s payment window (after ${estWindow.after} through ${estWindow.through}) are ignored.`);
     const withholdingAndCredits = withholding + additionalMedicareWithheld + excessSocialSecurity;
     const totalPayments = withholdingAndCredits + estimatedTotal;
     const balanceDue = federal.totalTax - totalPayments; // > 0 owe, < 0 refund
@@ -341,6 +386,9 @@
     const vestsOther = rsu.filter((v) => v.source === 'other-year').length;
     if (vestsOther) warnings.push(`${vestsOther} RSU vest(s) dated outside ${year} are ignored.`);
 
+    const undated = undatedCheck(input, year);
+    if (undated) warnings.push(undated.message);
+
     // State
     let state = null;
     if (input.state && TP.states[input.state]) {
@@ -365,7 +413,7 @@
       balanceDue,
       effectiveRate: federal.agi > 0 ? federal.totalTax / federal.agi : 0,
       safeHarbor: { required, requiredCurrent, requiredPrior, priorPct, underMinimum, meetsRequired, safe, owedAfterWithholding },
-      fix, rsu, state, warnings,
+      fix, rsu, state, warnings, undatedCheck: undated,
       assumptions: [
         `Uses ${year} federal tax figures${state ? ` and ${year} ${TP.states[input.state].name} figures` : ''}.`,
         'Regular paychecks for the rest of the year are assumed equal to the sample paycheck you entered.',
@@ -376,5 +424,6 @@
   }
 
   TP.project = project;
+  TP.estimatedPaymentWindow = estimatedPaymentWindow;
   TP.todayStr = todayStr;
 })(globalThis);

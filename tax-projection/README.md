@@ -13,8 +13,8 @@ Your entries are saved in the browser's localStorage. Use **Export JSON** to kee
 
 | Path | What |
 |---|---|
-| `js/params/federal-2026.js` | 2026 federal tax figures, with sources |
-| `js/params/wa-2026.js` | 2026 Washington capital gains tax figures |
+| `js/params/federal-<year>.js` | Federal tax figures for one year (2026, 2027), with sources |
+| `js/params/wa-<year>.js` | Washington capital gains tax figures for one year (2027 is provisional) |
 | `js/engine/core.js` | Helpers: brackets, pay-date counting, holding period |
 | `js/engine/federal.js` | Federal tax from annual amounts (pure function) |
 | `js/engine/states/wa.js` | Washington module (`compute(ctx, params)`) |

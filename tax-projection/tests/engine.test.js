@@ -1,4 +1,4 @@
-// Engine tests. Runs in macOS JavaScriptCore (tests/run.sh) or a browser (tests/index.html).
+// Engine tests. Runs in macOS JavaScriptCore (tests/run.sh) or Node (tests/run-node.js, used in CI).
 (function (root) {
   const TP = root.TaxProj;
   const out = [];
@@ -327,6 +327,94 @@
     const r = TP.project(inp);
     near(r.federal.wages, base.federal.wages, 'a 2027 vest adds nothing to 2026');
     eq(r.rsu[4].source, 'other-year', 'labelled other year');
+  });
+
+  test('estimated payments count only inside their year\u2019s payment window', () => {
+    const inp = TP.exampleInput();
+    inp.taxYear = 2027;
+    const base = TP.project(TP.exampleInput());
+    inp.estimatedPayments = [{ date: '2026-06-15', amount: '10000' }, { date: '2026-09-15', amount: '10000' }];
+    const r = TP.project(inp);
+    near(r.payments.estimatedTotal, 0, '2026 payments do not count for 2027');
+    eq(r.payments.estimatedPayments.map((x) => x.otherYear), [true, true], 'both flagged other year');
+    eq(r.warnings.some((w) => /2 estimated payment\(s\) dated outside 2027/.test(w)), true, 'ignored payments are reported');
+    const r26 = TP.project({ ...TP.exampleInput(), estimatedPayments: inp.estimatedPayments });
+    near(r26.payments.estimatedTotal, 20000, 'the same payments count for 2026');
+    near(r26.balanceDue, base.balanceDue - 20000, 'and lower the 2026 balance');
+    eq(r26.warnings.some((w) => /estimated payment/.test(w)), false, 'no warning in 2026');
+  });
+
+  test('estimated payments: the January Q4 payment belongs to the year before', () => {
+    const pays = [
+      { date: '2026-01-15', amount: '1' },    // Q4 2025
+      { date: '2026-04-15', amount: '10' },   // Q1 2026
+      { date: '2027-01-15', amount: '100' },  // Q4 2026
+      { date: '2027-01-16', amount: '1000' }, // after the 2026 Q4 date: 2027
+      { date: '2028-01-18', amount: '10000' }, // Q4 2027
+      { date: '2028-01-19', amount: '100000' }, // 2028
+      { date: '', amount: '1000000' },        // undated: counts in any year
+    ];
+    const r26 = TP.project({ ...TP.exampleInput(), estimatedPayments: pays });
+    near(r26.payments.estimatedTotal, 10 + 100 + 1000000, '2026: Apr 2026 through Jan 15, 2027, plus undated');
+    const r27 = TP.project({ ...TP.exampleInput(), taxYear: 2027, estimatedPayments: pays });
+    near(r27.payments.estimatedTotal, 1000 + 10000 + 1000000, '2027: after Jan 15, 2027 through Jan 18, 2028, plus undated');
+    eq(r27.payments.estimatedPayments[2].otherYear, true, 'Q4 2026 payment made 2027-01-15 is not a 2027 payment');
+    eq(TP.estimatedPaymentWindow(2027), { after: '2027-01-15', through: '2028-01-18' }, '2027 window from the 2026 and 2027 due dates');
+    eq(TP.estimatedPaymentWindow(2026), { after: '2026-01-15', through: '2027-01-15' }, '2026 window falls back to Jan 15 with no 2025 figures');
+  });
+
+  test('a paystub from another year does not hide this year\u2019s vests', () => {
+    const inp = TP.emptyInput();
+    inp.taxYear = 2027;
+    inp.asOfDate = '2027-03-01';
+    Object.assign(inp.employers[0], { payFrequency: 'biweekly', nextPayDate: '2027-01-08' });
+    inp.employers[0].ytd = { payDate: '2026-12-24', gross: '300000', fedTaxable: '280000', fedWithheld: '60000', ssWages: '', ssTax: '', medicareWages: '', medicareTax: '' };
+    inp.employers[0].paycheck = { gross: '10000', retirement: '', section125: '', fedWithheld: '2000' };
+    inp.rsuVests = [{ employer: 0, date: '2027-02-20', shares: '100', price: '200', withheld: '', rate: '' }];
+    const r = TP.project(inp);
+    eq(r.rsu[0].source, 'projected', 'vest is projected, not "already on paystub"');
+    near(r.federal.wages, 280000, '26 paychecks + $20,000 vest');
+    near(r.payments.withholding, 56400, '26 \u00d7 $2,000 + 22% of the vest');
+  });
+
+  test('$1M supplemental warning counts only this year\u2019s vests', () => {
+    const inp = TP.exampleInput();
+    inp.taxYear = 2027;
+    inp.rsuVests.push({ employer: 0, date: '2026-12-01', shares: '5000', price: '250', withheld: '', rate: '' });
+    eq(TP.project(inp).warnings.some((w) => /exceed \$1M/.test(w)), false, '2026 vests ignored for 2027');
+    inp.rsuVests.push({ employer: 0, date: '2027-12-01', shares: '5000', price: '250', withheld: '', rate: '' });
+    eq(TP.project(inp).warnings.some((w) => /exceed \$1M/.test(w)), true, 'a 2027 vest over $1M still warns');
+  });
+
+  test('undated entries entered for another year are flagged', () => {
+    const inp = TP.exampleInput(); // dataYear 2026
+    eq(TP.project(inp).undatedCheck, null, 'no note in the year they were entered for');
+    inp.taxYear = 2027;
+    const r = TP.project(inp);
+    eq(r.undatedCheck && r.undatedCheck.dataYear, 2026, 'last entered for 2026');
+    eq(r.undatedCheck && r.undatedCheck.fields, ['prior-year tax and AGI', 'investment account totals', 'deductions'], 'lists the filled-in undated fields');
+    const w = r.warnings.filter((x) => x.includes('no date and were last entered for 2026'));
+    eq(w.length, 1, 'one warning');
+    eq(/check they\u2019re for 2027 \(prior-year tax and AGI: for 2026\)/.test(w[0] || ''), true, 'says which years to check');
+    near(r.federal.interest, 3000, 'they still count');
+    eq(TP.project({ ...inp, dataYear: 2027 }).undatedCheck, null, 'confirmed for 2027: no note');
+    inp.investments.carryoverLongTerm = '500';
+    inp.espp.ordinaryIncome = '100';
+    eq(TP.project(inp).undatedCheck.fields.length, 5, 'carryovers and ESPP listed when filled in');
+    const empty = TP.emptyInput();
+    empty.dataYear = 2026;
+    empty.taxYear = 2027;
+    eq(TP.project(empty).undatedCheck, null, 'nothing filled in: no note');
+  });
+
+  test('saves without dataYear: undated entries are taken as entered for the saved year', () => {
+    const legacy = TP.exampleInput();
+    delete legacy.dataYear;
+    eq(TP.migrateInput(legacy).dataYear, 2026, 'backfilled from taxYear');
+    eq(TP.project(legacy).undatedCheck, null, 'no note for the year it was saved with');
+    const moved = { ...TP.migrateInput(legacy), taxYear: 2027 };
+    eq(TP.project(moved).undatedCheck && TP.project(moved).undatedCheck.dataYear, 2026, 'switching year afterwards flags them');
+    eq('dataYear' in TP.migrateInput({ employers: [] }), false, 'no taxYear, nothing to backfill');
   });
 
   test('default tax year', () => {

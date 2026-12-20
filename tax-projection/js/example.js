@@ -4,6 +4,7 @@
   TP.exampleInput = () => ({
     version: 1,
     taxYear: 2026,
+    dataYear: 2026,
     filingStatus: 'single',
     state: 'WA',
     asOfDate: '2026-12-07',
