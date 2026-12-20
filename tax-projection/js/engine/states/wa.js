@@ -22,6 +22,7 @@
         tax,
         withheld: 0,
         dueDate: p.dueDate,
+        provisional: p.provisional || null,
         lines: [
           { label: 'Net long-term capital gains', value: longTermGains },
           { label: 'Standard deduction', value: -Math.min(longTermGains, p.standardDeduction) },

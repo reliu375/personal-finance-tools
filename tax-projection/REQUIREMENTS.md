@@ -16,7 +16,7 @@ At any point in the year, answer four questions:
 | Filing status | Single | Married filing jointly, married filing separately, head of household |
 | Jurisdiction | Federal + Washington | Other states, each as a plug-in module |
 | Income | W-2 salary, bonus, RSU, ESPP, interest, dividends, capital gains | Self-employment / 1099, rental, retirement distributions |
-| Tax years | 2026, with tax figures stored per year | Each new year added as a data file |
+| Tax years | 2026 and 2027, with tax figures stored per year | Each new year added as a data file |
 | Deductions | Standard or itemized (SALT, mortgage interest, charity) | Other below-the-line adjustments as needed |
 
 Every figure and function is keyed by filing status from the start, even though only Single is filled in for now. Adding a filing status should mean adding data, not rewriting code.
@@ -78,6 +78,9 @@ The tool must not double-count RSU or ESPP income that already appears in paystu
 ### Deductions and credits
 - Itemized items: state and local tax, mortgage interest, charitable gifts. The tool uses whichever is larger, itemized or standard.
 - New 2025–2028 deductions where they apply: overtime pay, tips, senior deduction
+
+### Tax year
+- One set of entries; the year picker chooses which year to project. Anything dated outside that year is ignored and listed on the page: a paystub (its YTD totals), pay dates, bonuses, RSU vests, sales and conversions. Undated amounts (e.g. account totals) always count.
 
 ## Calculations
 

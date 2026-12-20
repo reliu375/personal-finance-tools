@@ -262,6 +262,80 @@
     eq(r.state.tax, 0, 'no WA tax on conversions');
   });
 
+  // ---------- 2027 ----------
+  const p27 = TP.params.federal[2027];
+  const fed27 = (a) => TP.computeFederal(a, p27, 'single');
+
+  test('2027: brackets and standard deduction (IRS Rev. Proc. 2026-35)', () => {
+    const r = fed27({ wages: 100000, medicareWages: 100000 });
+    near(r.taxableIncome, 100000 - 16600, 'TI');
+    near(r.incomeTax, 0.10 * 12800 + 0.12 * (52025 - 12800) + 0.22 * (83400 - 52025), 'income tax');
+    const top = fed27({ wages: 700000, medicareWages: 700000 });
+    eq(top.ordinaryBracketRate, 0.37, '37% above $661,375');
+    near(p27.standardDeduction.hoh, 24925, 'HoH uses the IRS figure, not the $24,900 estimate');
+  });
+
+  test('2027: capital gains breakpoints', () => {
+    const r = fed27({ wages: 40000, medicareWages: 40000, netLongTerm: 30000 });
+    near(r.at0, 51050 - (40000 - 16600), 'gains at 0% up to $51,050');
+    near(r.at15, 30000 - (51050 - 23400), 'rest at 15%');
+  });
+
+  test('2027: SALT cap and senior add-on', () => {
+    near(fed27({ wages: 530050, medicareWages: 530050, itemized: { saltPaid: 50000 } }).saltCap, 40804 - 0.3 * 20000, 'cap shrinks above $510,050');
+    near(fed27({ wages: 50000, medicareWages: 50000, age65: true }).standard, 16600 + 2100, '65+ standard deduction');
+  });
+
+  test('2027: full-year projection from a regular paycheck (W-4 planning)', () => {
+    const inp = TP.emptyInput();
+    inp.taxYear = 2027;
+    inp.asOfDate = '2026-12-20';
+    Object.assign(inp.employers[0], { name: 'Job', payFrequency: 'biweekly', nextPayDate: '2027-01-08' });
+    inp.employers[0].paycheck = { gross: '10000', retirement: '', section125: '', fedWithheld: '2000' };
+    const r = TP.project(inp);
+    eq(r.employers[0].remaining, 26, '26 biweekly paychecks in 2027');
+    near(r.federal.wages, 260000, 'wages');
+    near(r.employers[0].ssTax, 192300 * 0.062, 'Social Security stops at the 2027 wage base');
+    near(r.payments.withholding, 52000, 'withholding');
+    eq(r.fix.estimatedPayment.nextDueDate, '2027-04-15', 'first 2027 estimated payment');
+    eq(r.state.provisional !== null, true, 'WA 2027 flagged provisional');
+    eq(r.warnings.some((w) => w.includes('hasn\u2019t published its 2027')), true, 'provisional warning shown');
+  });
+
+  test('switching the example to 2027 ignores everything dated 2026', () => {
+    const inp = TP.exampleInput(); // all 2026 data
+    inp.taxYear = 2027;
+    inp.retirement = [{ description: 'Conv', kind: 'conversion', date: '2026-12-10', amount: '20000', basis: '', withheld: '1000' }];
+    const r = TP.project(inp);
+    const e = r.employers[0];
+    const pcFed = 8461.54 - 904.17 - 250;
+    eq(e.remaining, 26, 'paychecks from Jan 8 to Dec 24, 2027; Dec 2026 dates dropped');
+    eq(e.payDates[0], '2027-01-08', 'first 2027 pay date');
+    near(e.ytd.fedWages, 0, '2026 paystub YTD ignored');
+    near(e.fedWages, 26 * pcFed, 'wages are 2027 paychecks only');
+    eq(r.rsu.every((v) => v.source === 'other-year' && !v.counts), true, '2026 vests ignored');
+    near(r.sales.longTerm, 0, '2026 sale ignored');
+    near(r.federal.retirementIncome, 0, '2026 conversion ignored');
+    near(r.payments.withholding, 26 * 1500, 'withholding from 2027 paychecks only');
+    eq(r.warnings.filter((w) => /outside 2027|dated 2026-11-27/.test(w)).length >= 4, true, 'each ignored kind is reported');
+  });
+
+  test('2026 projection ignores 2027-dated entries', () => {
+    const inp = TP.exampleInput();
+    inp.rsuVests.push({ employer: 0, date: '2027-02-20', shares: '100', price: '200', withheld: '', rate: '' });
+    const base = TP.project(TP.exampleInput());
+    const r = TP.project(inp);
+    near(r.federal.wages, base.federal.wages, 'a 2027 vest adds nothing to 2026');
+    eq(r.rsu[4].source, 'other-year', 'labelled other year');
+  });
+
+  test('default tax year', () => {
+    const years = TP.availableYears();
+    eq(years.includes(2026) && years.includes(2027), true, 'both years loaded');
+    const now = new Date().getFullYear();
+    eq(TP.defaultTaxYear(), years.includes(now) ? now : years[years.length - 1], 'current year if available, else latest');
+  });
+
   test('projection: no paychecks left -> no per-check fix, estimated payment suggested', () => {
     const inp = TP.exampleInput();
     inp.employers[0].nextPayDate = '';
