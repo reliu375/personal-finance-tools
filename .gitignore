@@ -1,0 +1,7 @@
+.DS_Store
+
+# Exported data from the tools (personal financial details): never commit
+*.json
+
+# Local build of the site
+_site/
