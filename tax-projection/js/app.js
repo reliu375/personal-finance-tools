@@ -285,12 +285,12 @@
 
   function renderPaymentsAndDeductions() {
     const est = state.estimatedPayments.length
-      ? `<table class="rows"><thead><tr><th>Date paid</th><th>Amount</th><th></th></tr></thead><tbody>
+      ? `<div class="scroll-x"><table class="rows"><thead><tr><th>Date paid</th><th>Amount</th><th></th></tr></thead><tbody>
         ${state.estimatedPayments.map((x, j) => `<tr>
           <td>${control(`estimatedPayments.${j}.date`, 'date', x.date, { aria: 'Payment date' })}</td>
           <td>${control(`estimatedPayments.${j}.amount`, 'money', x.amount, { aria: 'Payment amount' })}</td>
           <td>${removeBtn('remove-est', j, 'Remove payment')}</td></tr>`).join('')}
-        </tbody></table>`
+        </tbody></table></div>`
       : `<p class="empty">None.</p>`;
     return section('payments', 'Estimated payments', 'Federal 1040-ES payments for this year', `${est}
         <button type="button" class="link" data-action="add-est">+ Add payment</button>`, state.estimatedPayments.length > 0)
