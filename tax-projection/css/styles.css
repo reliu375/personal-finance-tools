@@ -56,7 +56,7 @@ button.add { color: var(--accent); border-style: dashed; width: 100%; padding: 9
   display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 24px;
   max-width: 1360px; margin: 0 auto; padding: 20px 24px;
 }
-@media (max-width: 980px) { .layout { grid-template-columns: 1fr; } .results { position: static !important; max-height: none !important; } }
+@media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } .results { position: static !important; max-height: none !important; } }
 
 /* ---------- Inputs ---------- */
 .section {
@@ -102,6 +102,14 @@ table.rows { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.rows th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 4px 6px; }
 table.rows td { padding: 3px 4px; vertical-align: middle; }
 table.rows td.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+/* Keep table inputs readable: when the row doesn't fit, the .scroll-x
+   wrapper scrolls sideways instead of squeezing every field. */
+table.rows input[type=text]:not([inputmode]) { min-width: 170px; }  /* descriptions */
+table.rows .money input { min-width: 115px; }
+table.rows .pct input { min-width: 80px; }
+table.rows input[inputmode=numeric] { min-width: 80px; }            /* shares */
+table.rows input[type=date] { min-width: 150px; }
+table.rows select { min-width: 140px; }
 .empty { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
 .scroll-x { overflow-x: auto; }
 
