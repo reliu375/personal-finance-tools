@@ -416,6 +416,7 @@
         <p>Penalty safe harbor: ${sh.safe ? '<span class="badge good">Met</span>' : '<span class="badge bad">Not met</span>'}</p>
         <p class="note">To avoid an underpayment penalty, pay at least ${shText}${sh.underMinimum ? ', or owe less than $1,000 after withholding' : ''}.</p>
         ${actionLine('To avoid a penalty', r.fix.penalty)}
+        ${r.fix.penalty.route === 'minimum' ? `<p class="note">This amount brings what you’d owe after withholding under $1,000, which avoids the penalty for less than reaching the safe-harbor amount. Only withholding counts for this, not estimated payments.</p>` : ''}
         ${actionLine('To break even (owe nothing)', r.fix.breakEven)}
         <p class="note"><strong>Why withholding beats an estimated payment late in the year:</strong> withholding counts as if it were paid evenly all year, so a December increase covers earlier quarters too. An estimated payment counts only from the day you pay it. Tax withheld from an IRA distribution or Roth conversion counts the same way as paycheck withholding, which helps if you have no paychecks left. Under age 59\u00bd, though, the withheld part of a conversion is treated as an early withdrawal.</p>
         ${estDue ? `<p class="note">Alternative: pay by ${niceDate(estDue)} with Form 1040-ES or IRS Direct Pay. It may not avoid a penalty for earlier quarters if you were behind then.</p>` : ''}
@@ -465,7 +466,7 @@
       ${f.niit ? row('Net Investment Income Tax (3.8%)', f.niit) : ''}
       ${row('Total federal tax', f.totalTax, 'total')}
     </dl>
-    ${f.lossCarryforward ? `<p class="note">Capital loss carried forward to next year: ${money(f.lossCarryforward)}</p>` : ''}
+    ${f.lossCarryforward ? `<p class="note">Capital loss carried forward to next year: ${money(f.lossCarryforward)} (short-term ${money(f.lossCarryforwardShortTerm)}, long-term ${money(f.lossCarryforwardLongTerm)}). Enter these as next year’s carryovers.</p>` : ''}
     ${f.useItemized && f.itemizedReduction ? `<p class="note">Itemized deductions reduced by ${money(f.itemizedReduction)} (the 2/37 limit for the 37% bracket).</p>` : ''}
     <details class="more"><summary>Where the withholding comes from</summary><dl class="kv">
       ${r.employers.map((e) => e.kind === 'equity' ? `

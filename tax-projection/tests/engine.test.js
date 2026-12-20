@@ -424,6 +424,99 @@
     eq(TP.defaultTaxYear(), years.includes(now) ? now : years[years.length - 1], 'current year if available, else latest');
   });
 
+  // ---------- Fixes from the codebase review ----------
+  test('safe harbor: blank prior-year AGI assumes the 110% rule', () => {
+    const inp = TP.exampleInput();
+    inp.priorYear = { totalTax: '62000', agi: '' };
+    const r = TP.project(inp);
+    eq(r.safeHarbor.priorPct, 1.1, '110% when AGI blank');
+    near(r.safeHarbor.requiredPrior, 68200, '110% of 62,000');
+    eq(r.warnings.some((w) => w.startsWith('Prior-year AGI is blank')), true, 'warning');
+    inp.priorYear.agi = '120000';
+    const low = TP.project(inp);
+    eq(low.safeHarbor.priorPct, 1.0, '100% when AGI entered at or under $150k');
+    eq(low.warnings.some((w) => w.startsWith('Prior-year AGI is blank')), false, 'no warning once entered');
+  });
+
+  const millionInput = () => {
+    const inp = TP.emptyInput();
+    inp.taxYear = 2026;
+    inp.asOfDate = '2026-06-01';
+    Object.assign(inp.employers[0], { name: 'Big Co', payFrequency: 'biweekly', nextPayDate: '' });
+    inp.employers[0].ytd = { payDate: '2026-05-31', gross: '100000', fedTaxable: '100000', fedWithheld: '20000', ssWages: '', ssTax: '', medicareWages: '', medicareTax: '' };
+    return inp;
+  };
+
+  test('supplemental over $1M: 37% applied on the part above $1M', () => {
+    const inp = millionInput();
+    inp.rsuVests = [{ employer: 0, date: '2026-08-20', shares: '10000', price: '150', withheld: '', rate: '' }];
+    near(TP.project(inp).employers[0].future.vestWithheld, 0.22 * 1e6 + 0.37 * 5e5, 'single $1.5M vest');
+    inp.rsuVests = [
+      { employer: 0, date: '2026-09-20', shares: '4000', price: '150', withheld: '', rate: '' },
+      { employer: 0, date: '2026-03-20', shares: '4000', price: '150', withheld: '', rate: '' }, // before paystub: in YTD, still counts toward $1M
+    ];
+    const r = TP.project(inp);
+    near(r.employers[0].future.vestWithheld, 0.22 * 4e5 + 0.37 * 2e5, 'second $600k vest crosses $1M');
+    near(r.rsu[1].withheld, 132000, 'first vest all at 22%');
+    inp.rsuVests[0].rate = '22';
+    near(TP.project(inp).employers[0].future.vestWithheld, 0.22 * 6e5, 'a rate entered is kept');
+    inp.rsuVests = [{ employer: 0, date: '2026-10-01', shares: '1000', price: '500', withheld: '', rate: '' }];
+    inp.employers[0].bonuses = [{ date: '2026-07-01', amount: '800000', rate: '' }];
+    const b = TP.project(inp).employers[0].future;
+    near(b.bonusWithheld, 0.22 * 8e5, 'bonus under $1M at 22%');
+    near(b.vestWithheld, 0.22 * 2e5 + 0.37 * 3e5, 'later vest crosses $1M after the bonus');
+  });
+
+  test('bonus dated on or before the latest paystub is not added twice', () => {
+    const base = TP.project(TP.exampleInput());
+    const inp = TP.exampleInput(); // paystub 2026-11-27
+    inp.employers[0].bonuses = [{ date: '2026-11-15', amount: '50000', rate: '' }];
+    const r = TP.project(inp);
+    near(r.federal.wages, base.federal.wages, 'already in YTD');
+    eq(r.warnings.some((w) => w.includes('already in its year-to-date totals')), true, 'warning');
+    inp.employers[0].bonuses = [{ date: '2026-12-15', amount: '50000', rate: '' }];
+    near(TP.project(inp).federal.wages, base.federal.wages + 50000, 'later bonus added');
+    inp.employers[0].bonuses = [{ date: '', amount: '50000', rate: '' }];
+    near(TP.project(inp).federal.wages, base.federal.wages + 50000, 'undated bonus treated as upcoming');
+  });
+
+  test('penalty fix uses the $1,000 rule when it is cheaper', () => {
+    const inp = TP.emptyInput();
+    inp.taxYear = 2026;
+    inp.asOfDate = '2026-12-01';
+    Object.assign(inp.employers[0], { name: 'Small Co', payFrequency: 'biweekly', nextPayDate: '2026-12-11' });
+    inp.employers[0].ytd = { payDate: '2026-11-27', gross: '60000', fedTaxable: '60000', fedWithheld: '3500', ssWages: '', ssTax: '', medicareWages: '', medicareTax: '' };
+    inp.employers[0].paycheck = { gross: '2500', retirement: '', section125: '', fedWithheld: '150' };
+    const r = TP.project(inp);
+    const owed = r.safeHarbor.owedAfterWithholding;
+    eq(r.safeHarbor.safe, false, 'not safe yet');
+    eq(r.fix.penalty.route, 'minimum', 'takes the $1,000 route');
+    near(r.fix.penalty.shortfall, owed - 999, 'brings what is owed to $999');
+    eq(r.fix.penalty.shortfall < r.safeHarbor.required - r.payments.total, true, 'cheaper than 90% of this year');
+    const ex = TP.project(TP.exampleInput());
+    eq(ex.fix.penalty.route, 'safeHarbor', 'example still uses the safe-harbor amount');
+    near(ex.fix.penalty.perCheck.amount, 513, 'example fix unchanged');
+  });
+
+  test('capital loss carryforward split into short- and long-term', () => {
+    const split = (st, lt) => { const r = fed({ wages: 100000, medicareWages: 100000, netShortTerm: st, netLongTerm: lt }); return [r.lossCarryforwardShortTerm, r.lossCarryforwardLongTerm, r.lossCarryforward]; };
+    eq(split(-2000, -6000).join(), '0,5000,5000', 'both losses: deduction uses short-term first');
+    eq(split(-5000, -4000).join(), '2000,4000,6000', 'both losses, short-term left over');
+    eq(split(-10000, 2000).join(), '5000,0,5000', 'short-term loss, long-term gain');
+    eq(split(3000, -10000).join(), '0,4000,4000', 'long-term loss, short-term gain');
+    eq(split(-1000, -1000).join(), '0,0,0', 'fully deducted');
+  });
+
+  test('sale with no acquired date: long-term assumed, with a warning', () => {
+    const inp = TP.exampleInput();
+    inp.investments.sales = [{ description: 'X', proceeds: '30000', basis: '10000', acquired: '', sold: '2026-03-10', term: 'auto' }];
+    const r = TP.project(inp);
+    near(r.sales.longTerm, 20000, 'treated as long-term');
+    eq(r.warnings.some((w) => w.includes('missing a date acquired or sold')), true, 'warning');
+    inp.investments.sales[0].term = 'short';
+    eq(TP.project(inp).warnings.some((w) => w.includes('missing a date acquired')), false, 'no warning with a term chosen');
+  });
+
   test('projection: no paychecks left -> no per-check fix, estimated payment suggested', () => {
     const inp = TP.exampleInput();
     inp.employers[0].nextPayDate = '';

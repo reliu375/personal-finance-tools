@@ -90,10 +90,34 @@
   }
 
   function vestValue(v) { return num(v.shares) * num(v.price); }
-  function vestWithheld(v, p) {
+  // Withholding on a vest: dollars entered, else the rate entered, else the default
+  // supplemental withholding worked out by supplementalDefaults().
+  function vestWithheld(v, p, defaults) {
     if (!blank(v.withheld)) return num(v.withheld);
-    const rate = blank(v.rate) ? p.supplementalWithholding.rate : num(v.rate) / 100;
-    return vestValue(v) * rate;
+    if (!blank(v.rate)) return vestValue(v) * num(v.rate) / 100;
+    return defaults && defaults.has(v) ? defaults.get(v) : vestValue(v) * p.supplementalWithholding.rate;
+  }
+
+  // Default supplemental withholding: 22% up to $1M of supplemental wages from one
+  // employer in the year, and a mandatory 37% above that. Bonuses and vests are taken
+  // in date order (undated ones last) with a running total per employer. Items with
+  // their own rate or dollars still add to the running total.
+  function supplementalDefaults(input, p) {
+    const sw = p.supplementalWithholding;
+    const defaults = new Map();
+    (input.employers || []).forEach((e, i) => {
+      const items = [
+        ...(e.kind === 'equity' ? [] : e.bonuses || []).filter((b) => inYear(b.date, input.taxYear)).map((b) => ({ ref: b, date: b.date, amount: num(b.amount) })),
+        ...(input.rsuVests || []).filter((v) => num(v.employer) === i && inYear(v.date, input.taxYear)).map((v) => ({ ref: v, date: v.date, amount: vestValue(v) })),
+      ].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
+      let running = 0;
+      items.forEach((it) => {
+        const over = clamp0(running + it.amount - sw.threshold) - clamp0(running - sw.threshold);
+        defaults.set(it.ref, sw.rate * (it.amount - over) + sw.over1MRate * over);
+        running += it.amount;
+      });
+    });
+    return defaults;
   }
 
   // Where a vest's income comes from:
@@ -111,7 +135,7 @@
     return !cutoff || !v.date || v.date > cutoff ? 'projected' : 'paystub';
   }
 
-  function projectEmployer(e, index, input, p, cutoffDefault, warnings) {
+  function projectEmployer(e, index, input, p, cutoffDefault, warnings, supp) {
     const equityOnly = e.kind === 'equity';
     const label = e.name || (equityOnly ? `Equity source ${index + 1}` : `Employer ${index + 1}`);
     const yearEnd = `${input.taxYear}-12-31`;
@@ -143,12 +167,18 @@
 
     // Future bonuses (only ones not yet paid should be entered)
     const allBonuses = equityOnly ? [] : e.bonuses || [];
-    const bonuses = allBonuses.filter((b) => inYear(b.date, input.taxYear)).map((b) => {
+    const inYearBonuses = allBonuses.filter((b) => inYear(b.date, input.taxYear));
+    if (inYearBonuses.length < allBonuses.length) warnings.push(`${label}: ${allBonuses.length - inYearBonuses.length} bonus(es) dated outside ${input.taxYear} are ignored.`);
+    // A bonus paid on or before the latest paystub is already in its YTD totals.
+    const onPaystub = (b) => !!(b.date && y.payDate && b.date <= y.payDate);
+    const paidBonuses = inYearBonuses.filter(onPaystub);
+    if (paidBonuses.length) warnings.push(`${label}: ${paidBonuses.length} bonus(es) dated on or before the latest paystub (${y.payDate}) are already in its year-to-date totals, so they aren’t added again.`);
+    const bonuses = inYearBonuses.filter((b) => !onPaystub(b)).map((b) => {
       const amount = num(b.amount);
-      const rate = blank(b.rate) ? p.supplementalWithholding.rate : num(b.rate) / 100;
-      return { date: b.date, amount, withheld: amount * rate };
+      const withheld = !blank(b.rate) ? amount * num(b.rate) / 100
+        : supp && supp.has(b) ? supp.get(b) : amount * p.supplementalWithholding.rate;
+      return { date: b.date, amount, withheld };
     });
-    if (bonuses.length < allBonuses.length) warnings.push(`${label}: ${allBonuses.length - bonuses.length} bonus(es) dated outside ${input.taxYear} are ignored.`);
     const bonusTotal = sum(bonuses, (b) => b.amount);
     const bonusWithheld = sum(bonuses, (b) => b.withheld);
 
@@ -156,7 +186,7 @@
     const vests = (input.rsuVests || []).filter((v) => num(v.employer) === index);
     const futureVests = vests.filter((v) => !['paystub', 'other-year'].includes(vestSource(v, input, cutoffDefault)));
     const futureVestValue = sum(futureVests, vestValue);
-    const futureVestWithheld = sum(futureVests, (v) => vestWithheld(v, p));
+    const futureVestWithheld = sum(futureVests, (v) => vestWithheld(v, p, supp));
 
     // YTD with fallbacks when a paystub field was left blank
     const ytdGross = num(y.gross);
@@ -182,7 +212,7 @@
 
     const supplemental = bonusTotal + sum(vests.filter((v) => inYear(v.date, input.taxYear)), vestValue);
     if (supplemental > p.supplementalWithholding.threshold) {
-      warnings.push(`${label}: supplemental wages (bonus + RSU) exceed $1M this year. Withholding above $1M is a mandatory ${p.supplementalWithholding.over1MRate * 100}%; check the rates on your vests.`);
+      warnings.push(`${label}: supplemental wages (bonus + RSU) exceed $1M this year. Withholding above $1M is a mandatory ${p.supplementalWithholding.over1MRate * 100}%. The projection applies it to vests and bonuses with no rate entered (counting them in date order); check any rates you entered, and add bonuses already paid this year if they aren’t listed.`);
     }
 
     return {
@@ -198,7 +228,7 @@
   }
 
   function classifySales(sales, year) {
-    let shortTerm = 0, longTerm = 0;
+    let shortTerm = 0, longTerm = 0, assumedTerm = 0;
     const rows = (sales || []).map((s) => {
       if (!inYear(s.sold, year)) return { ...s, gain: 0, termUsed: '', otherYear: true };
       const gain = num(s.proceeds) - num(s.basis);
@@ -206,11 +236,12 @@
       if (!term || term === 'auto') {
         const lt = isLongTerm(s.acquired, s.sold);
         term = lt === null ? 'long' : lt ? 'long' : 'short';
+        if (lt === null) assumedTerm += 1;
       }
       if (term === 'long') longTerm += gain; else shortTerm += gain;
       return { ...s, gain, termUsed: term };
     });
-    return { rows, shortTerm, longTerm };
+    return { rows, shortTerm, longTerm, assumedTerm };
   }
 
   // An estimated payment counts toward year Y when it's undated, or paid after the
@@ -256,7 +287,8 @@
     const asOf = input.asOfDate || todayStr();
 
     // Employers
-    const employers = (input.employers || []).map((e, i) => projectEmployer(e, i, input, p, asOf, warnings));
+    const supp = supplementalDefaults(input, p);
+    const employers = (input.employers || []).map((e, i) => projectEmployer(e, i, input, p, asOf, warnings, supp));
 
     // ESPP ordinary income not already on a paystub (not subject to FICA)
     const esppExtra = input.espp && !input.espp.onPaystub ? num(input.espp.ordinaryIncome) : 0;
@@ -272,6 +304,7 @@
     for (const k of ACCOUNT_FIELDS) totals[k] = sum(accounts, (a) => a[k]);
     const sales = classifySales(inv.sales, year);
     const salesOther = sales.rows.filter((s) => s.otherYear).length;
+    if (sales.assumedTerm) warnings.push(`${sales.assumedTerm} sale(s) are missing a date acquired or sold, so they’re treated as long-term. If held a year or less, enter the dates or set the term to short: short-term gains are taxed at ordinary rates.`);
     if (salesOther) warnings.push(`${salesOther} investment sale(s) sold outside ${year} are ignored.`);
     const netShortTerm = totals.shortTermGains + sales.shortTerm - num(inv.carryoverShortTerm);
     const netLongTerm = totals.longTermGains + sales.longTerm - num(inv.carryoverLongTerm);
@@ -340,8 +373,12 @@
     const sh = p.safeHarbor;
     const priorGiven = input.priorYear && !blank(input.priorYear.totalTax);
     const priorTax = priorGiven ? num(input.priorYear.totalTax) : null;
-    const priorAgi = input.priorYear ? num(input.priorYear.agi) : 0;
-    const priorPct = priorAgi > byStatus(sh.highIncomeAgi, status) ? sh.highIncomePriorYearPct : sh.priorYearPct;
+    const priorAgiBlank = !input.priorYear || blank(input.priorYear.agi);
+    const priorAgi = priorAgiBlank ? null : num(input.priorYear.agi);
+    const highIncomeAgi = byStatus(sh.highIncomeAgi, status);
+    // Blank prior-year AGI: assume the stricter 110% rule rather than risk understating.
+    const priorPct = priorAgiBlank || priorAgi > highIncomeAgi ? sh.highIncomePriorYearPct : sh.priorYearPct;
+    if (priorGiven && priorAgiBlank) warnings.push(`Prior-year AGI is blank, so the safe harbor assumes the ${Math.round(sh.highIncomePriorYearPct * 100)}% rule for AGI over $${highIncomeAgi.toLocaleString('en-US')}. If last year’s AGI was $${highIncomeAgi.toLocaleString('en-US')} or less, enter it: the rule is then ${Math.round(sh.priorYearPct * 100)}%.`);
     const requiredCurrent = sh.currentYearPct * federal.totalTax;
     const requiredPrior = priorGiven ? priorPct * priorTax : null;
     const required = requiredPrior === null ? requiredCurrent : Math.min(requiredCurrent, requiredPrior);
@@ -352,7 +389,12 @@
     if (!priorGiven) warnings.push('Prior-year total tax is blank, so the penalty safe harbor uses only 90% of this year’s tax.');
 
     // The fix
-    const penaltyShortfall = safe ? 0 : clamp0(required - totalPayments);
+    // Two ways out of the penalty with more withholding: reach the safe-harbor amount,
+    // or bring what's owed after withholding under $1,000. Take the cheaper.
+    const viaSafeHarbor = clamp0(required - totalPayments);
+    const viaMinimum = clamp0(owedAfterWithholding - sh.minimumBalanceDue + 1);
+    const penaltyRoute = safe ? null : viaMinimum < viaSafeHarbor ? 'minimum' : 'safeHarbor';
+    const penaltyShortfall = safe ? 0 : Math.min(viaSafeHarbor, viaMinimum);
     const breakEvenShortfall = clamp0(balanceDue);
     const primary = employers.filter((e) => e.remaining > 0).sort((a, b) => b.remaining - a.remaining)[0] || null;
     const perCheck = (shortfall) => {
@@ -362,7 +404,7 @@
     };
     const nextDue = p.estimatedTaxDueDates.find((dd) => dd >= asOf) || null;
     const fix = {
-      penalty: { shortfall: penaltyShortfall, perCheck: perCheck(penaltyShortfall) },
+      penalty: { shortfall: penaltyShortfall, perCheck: perCheck(penaltyShortfall), route: penaltyRoute },
       breakEven: { shortfall: breakEvenShortfall, perCheck: perCheck(breakEvenShortfall) },
       estimatedPayment: { nextDueDate: nextDue },
       primaryEmployer: primary ? primary.label : null,
@@ -371,7 +413,7 @@
     // RSU vest table
     const rsu = (input.rsuVests || []).map((v) => {
       const value = vestValue(v);
-      const withheld = vestWithheld(v, p);
+      const withheld = vestWithheld(v, p, supp);
       const emp = employers[num(v.employer)];
       const source = vestSource(v, input, asOf);
       const taxAtMarginal = value * marginal.incomeTax;

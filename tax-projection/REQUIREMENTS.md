@@ -41,7 +41,7 @@ Every figure and function is keyed by filing status from the start, even though 
   - Pre-tax deductions (401k, HSA, health premiums)
   - Federal withholding
 - **Pay schedule:** frequency (weekly, biweekly, semimonthly, monthly) and next pay date. The tool works out how many paychecks remain before December 31.
-- **Expected bonuses** not yet paid: amount, date, and whether the flat supplemental rate applies
+- **Expected bonuses** not yet paid: amount, date, and whether the flat supplemental rate applies. A bonus dated on or before the latest paystub is treated as already in its YTD totals and not added again
 
 The tool must not double-count RSU or ESPP income that already appears in paystub YTD figures. The paystub YTD values are the source of truth for past events. Separately listed RSU vests and ESPP income are used only for future events, plus a breakdown of past ones.
 
@@ -54,7 +54,7 @@ The tool must not double-count RSU or ESPP income that already appears in paystu
 - Vest date, shares vested, price at vest
 - Shares withheld for tax, or the dollar amount withheld
 - Flag for actual vs. projected. A projected vest uses an estimated price.
-- For projected vests, the withholding rate: 22% by default, 37% on supplemental wages above $1M
+- For projected vests, the withholding rate: 22% by default, 37% on supplemental wages above $1M. With no rate entered, bonuses and vests are taken in date order with a running total per employer, and the part above $1M gets 37%
 
 ### ESPP
 - Ordinary-income amount recognized this year (entered by you in v1, not calculated)
@@ -63,7 +63,7 @@ The tool must not double-count RSU or ESPP income that already appears in paystu
 - Taxable interest
 - Ordinary dividends, and the qualified part of them
 - Short-term and long-term capital gains and losses, as net totals or one row per sale
-- For each sale: proceeds, adjusted cost basis, and dates acquired and sold. For RSU shares, the adjusted basis is the value at vest; brokers often report $0.
+- For each sale: proceeds, adjusted cost basis, and dates acquired and sold. For RSU shares, the adjusted basis is the value at vest; brokers often report $0. A sale missing a date (with the term on automatic) is treated as long-term, with a warning.
 - Capital-loss carryover from the prior year
 
 ### Roth conversions and retirement distributions (each one, Form 1099-R)
@@ -90,7 +90,7 @@ The tool must not double-count RSU or ESPP income that already appears in paystu
 ### Federal
 - Gross income → AGI → taxable income, after the standard or itemized deduction and the new deductions
 - Ordinary income taxed by bracket. Qualified dividends and long-term gains are taxed at 0/15/20%, stacked on top of ordinary income.
-- Capital losses netted, with up to $3,000 deducted against ordinary income and the rest carried forward
+- Capital losses netted, with up to $3,000 deducted against ordinary income and the rest carried forward, split into short- and long-term as on the Schedule D Capital Loss Carryover Worksheet (the deduction uses short-term loss first)
 - 0.9% Additional Medicare Tax on wages above the threshold for the filing status. The tool notes any shortfall, since employers withhold it only above $200k per employer.
 - 3.8% Net Investment Income Tax above the MAGI threshold
 - Excess Social Security tax, when more than one employer together withheld above the wage base. It's credited back on the return.
@@ -110,9 +110,9 @@ The tool must not double-count RSU or ESPP income that already appears in paystu
 ### Safe harbor and fix
 - Required annual payment = the smaller of:
   - 90% of current-year tax
-  - 100% of prior-year tax (110% if prior-year AGI was over $150k)
+  - 100% of prior-year tax (110% if prior-year AGI was over $150k; 110% is assumed, with a warning, when prior-year AGI is blank)
 - Two targets:
-  - **Avoid a penalty:** reach the required annual payment.
+  - **Avoid a penalty:** reach the required annual payment, or bring what's owed after withholding under $1,000, whichever takes less extra withholding (only withholding counts toward the $1,000 rule).
   - **Break even:** close the whole gap.
 - Extra withholding per remaining paycheck for each target. Flag when the amount is more than a paycheck's net pay can cover.
 - Comparison with an estimated payment:
