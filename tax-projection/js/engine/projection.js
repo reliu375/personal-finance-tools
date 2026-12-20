@@ -10,6 +10,15 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
   const blank = (v) => v === '' || v === null || v === undefined;
+  // Blank dates count as "this tax year"; anything dated in another year is ignored.
+  const inYear = (d, year) => !d || String(d).slice(0, 4) === String(year);
+
+  TP.availableYears = () => Object.keys((TP.params && TP.params.federal) || {}).map(Number).sort((a, b) => a - b);
+  TP.defaultTaxYear = () => {
+    const years = TP.availableYears();
+    const now = new Date().getFullYear();
+    return years.includes(now) ? now : years[years.length - 1];
+  };
 
   // ---------- Input shape ----------
   // kind: 'paystub' (a job with a paystub) or 'equity' (no paystub this year,
@@ -49,7 +58,7 @@
 
   TP.emptyInput = () => ({
     version: 1,
-    taxYear: 2026,
+    taxYear: TP.defaultTaxYear(),
     filingStatus: 'single',
     state: 'WA',
     asOfDate: '',
@@ -84,10 +93,13 @@
   //   'equity'    employer is equity-only (no paystub): every vest counts
   //   'projected' after the employer's latest paystub: counts
   //   'paystub'   on or before the latest paystub: already in its YTD totals
+  //   'other-year' dated outside the tax year: ignored
   function vestSource(v, input, asOf) {
+    if (!inYear(v.date, input.taxYear)) return 'other-year';
     const e = (input.employers || [])[num(v.employer)] || {};
     if (e.kind === 'equity') return 'equity';
-    const cutoff = (e.ytd && e.ytd.payDate) || asOf;
+    const payDate = e.ytd && e.ytd.payDate;
+    const cutoff = (payDate && inYear(payDate, input.taxYear) ? payDate : '') || asOf;
     return !cutoff || !v.date || v.date > cutoff ? 'projected' : 'paystub';
   }
 
@@ -96,7 +108,11 @@
     const label = e.name || (equityOnly ? `Equity source ${index + 1}` : `Employer ${index + 1}`);
     const yearEnd = `${input.taxYear}-12-31`;
     // Equity-only sources have no paystub or paychecks: only their vests count.
-    const y = equityOnly ? {} : e.ytd || {};
+    let y = equityOnly ? {} : e.ytd || {};
+    if (y.payDate && !inYear(y.payDate, input.taxYear)) {
+      warnings.push(`${label}: the latest paystub is dated ${y.payDate}, outside ${input.taxYear}, so its year-to-date totals are ignored for this projection.`);
+      y = {};
+    }
     const pc = equityOnly ? {} : e.paycheck || {};
 
     // Remaining regular paychecks
@@ -107,7 +123,7 @@
     } else if (!blank(e.remainingOverride)) {
       remaining = Math.max(0, Math.round(num(e.remainingOverride)));
     } else {
-      payDates = payDatesThrough(e.nextPayDate, e.payFrequency, yearEnd);
+      payDates = payDatesThrough(e.nextPayDate, e.payFrequency, yearEnd).filter((d) => inYear(d, input.taxYear));
       remaining = payDates.length;
       if (!e.nextPayDate && num(pc.gross) > 0) warnings.push(`${label}: no next pay date, so no future paychecks are projected.`);
     }
@@ -118,17 +134,19 @@
     const pcWithheld = num(pc.fedWithheld);
 
     // Future bonuses (only ones not yet paid should be entered)
-    const bonuses = (equityOnly ? [] : e.bonuses || []).map((b) => {
+    const allBonuses = equityOnly ? [] : e.bonuses || [];
+    const bonuses = allBonuses.filter((b) => inYear(b.date, input.taxYear)).map((b) => {
       const amount = num(b.amount);
       const rate = blank(b.rate) ? p.supplementalWithholding.rate : num(b.rate) / 100;
       return { date: b.date, amount, withheld: amount * rate };
     });
+    if (bonuses.length < allBonuses.length) warnings.push(`${label}: ${allBonuses.length - bonuses.length} bonus(es) dated outside ${input.taxYear} are ignored.`);
     const bonusTotal = sum(bonuses, (b) => b.amount);
     const bonusWithheld = sum(bonuses, (b) => b.withheld);
 
     // RSU vests for this employer not already in its paystub YTD are added
     const vests = (input.rsuVests || []).filter((v) => num(v.employer) === index);
-    const futureVests = vests.filter((v) => vestSource(v, input, cutoffDefault) !== 'paystub');
+    const futureVests = vests.filter((v) => !['paystub', 'other-year'].includes(vestSource(v, input, cutoffDefault)));
     const futureVestValue = sum(futureVests, vestValue);
     const futureVestWithheld = sum(futureVests, (v) => vestWithheld(v, p));
 
@@ -171,9 +189,10 @@
     };
   }
 
-  function classifySales(sales) {
+  function classifySales(sales, year) {
     let shortTerm = 0, longTerm = 0;
     const rows = (sales || []).map((s) => {
+      if (!inYear(s.sold, year)) return { ...s, gain: 0, termUsed: '', otherYear: true };
       const gain = num(s.proceeds) - num(s.basis);
       let term = s.term;
       if (!term || term === 'auto') {
@@ -212,7 +231,9 @@
     });
     const totals = {};
     for (const k of ACCOUNT_FIELDS) totals[k] = sum(accounts, (a) => a[k]);
-    const sales = classifySales(inv.sales);
+    const sales = classifySales(inv.sales, year);
+    const salesOther = sales.rows.filter((s) => s.otherYear).length;
+    if (salesOther) warnings.push(`${salesOther} investment sale(s) sold outside ${year} are ignored.`);
     const netShortTerm = totals.shortTermGains + sales.shortTerm - num(inv.carryoverShortTerm);
     const netLongTerm = totals.longTermGains + sales.longTerm - num(inv.carryoverLongTerm);
 
@@ -221,8 +242,12 @@
     const retirement = (input.retirement || []).map((x, i) => {
       const amount = num(x.amount);
       const basis = Math.min(clamp0(num(x.basis)), clamp0(amount));
-      return { label: x.description || (x.kind === 'distribution' ? `Distribution ${i + 1}` : `Roth conversion ${i + 1}`), kind: x.kind || 'conversion', date: x.date, amount, basis, taxable: clamp0(amount - basis), withheld: num(x.withheld) };
+      const label = x.description || (x.kind === 'distribution' ? `Distribution ${i + 1}` : `Roth conversion ${i + 1}`);
+      if (!inYear(x.date, year)) return { label, kind: x.kind || 'conversion', date: x.date, amount, basis, taxable: 0, withheld: 0, otherYear: true };
+      return { label, kind: x.kind || 'conversion', date: x.date, amount, basis, taxable: clamp0(amount - basis), withheld: num(x.withheld) };
     });
+    const retirementOther = retirement.filter((x) => x.otherYear).length;
+    if (retirementOther) warnings.push(`${retirementOther} Roth conversion(s) or distribution(s) dated outside ${year} are ignored.`);
     const retirementIncome = sum(retirement, (x) => x.taxable);
     const retirementWithheld = sum(retirement, (x) => x.withheld);
 
@@ -309,15 +334,19 @@
         date: v.date, employer: emp ? emp.label : '', employerIndex: num(v.employer), shares: num(v.shares), price: num(v.price), value, withheld,
         withheldRate: value ? withheld / value : 0,
         taxAtMarginal, shortfall: taxAtMarginal - withheld,
-        source, counts: source !== 'paystub', future: source === 'projected',
+        source, counts: source === 'projected' || source === 'equity', future: source === 'projected',
       };
     });
+
+    const vestsOther = rsu.filter((v) => v.source === 'other-year').length;
+    if (vestsOther) warnings.push(`${vestsOther} RSU vest(s) dated outside ${year} are ignored.`);
 
     // State
     let state = null;
     if (input.state && TP.states[input.state]) {
       const sp = (TP.params.states[input.state] || {})[year];
       if (sp) {
+        if (sp.provisional) warnings.push(sp.provisional);
         state = TP.states[input.state].compute({
           waLongTermGains: totals.longTermGains + sales.longTerm,
           charity: d.charity,

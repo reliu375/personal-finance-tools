@@ -32,6 +32,6 @@ Runs with macOS's built-in JavaScriptCore, so Node isn't needed. With Node: `nod
 
 ## Adding a year, filing status or state
 
-- **New year:** copy `js/params/federal-2026.js` to `federal-2027.js`, update the figures, and add a `<script>` tag in `index.html` and a line in `tests/run.sh`.
+- **New year:** copy the latest `js/params/federal-<year>.js` and `wa-<year>.js`, update the figures (IRS figures win wherever sources conflict; mark a state file `provisional` if its figures aren't published yet), then load the new files in `index.html`, `tests/run.sh` and `tests/run-node.js`, and add tests. The year picker lists every loaded year and defaults to the current one.
 - **Filing status:** fill in that status's values in each params file, add it to `supportedStatuses`, and enable it in the Profile dropdown in `js/app.js`.
 - **State:** add `js/params/<st>-<year>.js` and `js/engine/states/<st>.js` that registers `TaxProj.states.<ST> = { name, compute }`.

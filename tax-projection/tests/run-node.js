@@ -5,6 +5,8 @@ const root = path.join(__dirname, '..');
   'js/engine/core.js',
   'js/params/federal-2026.js',
   'js/params/wa-2026.js',
+  'js/params/federal-2027.js',
+  'js/params/wa-2027.js',
   'js/engine/federal.js',
   'js/engine/states/wa.js',
   'js/engine/projection.js',

@@ -322,15 +322,17 @@
     r.employers.forEach((e, i) => {
       const el = form.querySelector(`[data-live="paydates-${i}"]`);
       if (!el) return;
-      if (state.employers[i].remainingOverride !== '') el.textContent = `${e.remaining} paycheck${e.remaining === 1 ? '' : 's'} left this year (override).`;
-      else el.textContent = e.remaining ? `${e.remaining} paycheck${e.remaining === 1 ? '' : 's'} left this year: ${e.payDates.map(niceDate).join(', ')}` : 'No paychecks left this year on this schedule.';
+      if (state.employers[i].remainingOverride !== '') el.textContent = `${e.remaining} paycheck${e.remaining === 1 ? '' : 's'} left in ${r.year} (override).`;
+      else el.textContent = e.remaining ? `${e.remaining} paycheck${e.remaining === 1 ? '' : 's'} left in ${r.year}: ${e.payDates.map(niceDate).join(', ')}` : `No paychecks left in ${r.year} on this schedule.`;
     });
 
     // Live status on each vest row: does it count toward the balance?
     r.rsu.forEach((v, j) => {
       const el = form.querySelector(`[data-live="vest-${j}"]`);
       if (!el) return;
-      el.innerHTML = v.source === 'equity'
+      el.innerHTML = v.source === 'other-year'
+        ? `<span class="badge muted" title="Dated outside ${r.year}: not part of this projection">Other year (ignored)</span>`
+        : v.source === 'equity'
         ? `<span class="badge warnb" title="Equity-only source: adds ${money(v.value)} of wages and ${money(v.withheld)} of withholding">Counts (no paystub)</span>`
         : v.future
         ? `<span class="badge warnb" title="After your latest paystub: adds ${money(v.value)} of wages and ${money(v.withheld)} of withholding">Projected</span>`
@@ -338,14 +340,14 @@
     });
     r.retirement.forEach((x, j) => {
       const el = form.querySelector(`[data-live="ret-${j}"]`);
-      if (el) el.textContent = money(x.taxable);
+      if (el) el.textContent = x.otherYear ? 'Other year' : money(x.taxable);
     });
     // Summary line on each equity-only source
     r.employers.forEach((e, i) => {
       if (e.kind !== 'equity') return;
       const el = form.querySelector(`[data-live="equity-${i}"]`);
       if (!el) return;
-      const nv = r.rsu.filter((v) => v.employerIndex === i).length;
+      const nv = r.rsu.filter((v) => v.employerIndex === i && v.counts).length;
       el.textContent = nv
         ? `${nv} vest${nv === 1 ? '' : 's'} assigned: ${money(e.fedWages)} of wages, ${money(e.fedWithheld)} federal tax withheld.`
         : 'No vests assigned yet. Add them here or in the RSU vests section, choosing this source as the employer.';
@@ -377,7 +379,7 @@
       : `the smaller of 90% of this year’s tax (${money(sh.requiredCurrent)}) and ${Math.round(sh.priorPct * 100)}% of last year’s (${money(sh.requiredPrior)})`;
     const actionLine = (title, t) => {
       if (t.shortfall <= 0) return '';
-      if (!t.perCheck) return `<div class="action"><div class="what">${title}</div><div class="amt">${money(t.shortfall)}</div><div class="what">No paychecks left this year to withhold from — see the estimated payment option.</div></div>`;
+      if (!t.perCheck) return `<div class="action"><div class="what">${title}</div><div class="amt">${money(t.shortfall)}</div><div class="what">No paychecks left in ${r.year} to withhold from — see the estimated payment option.</div></div>`;
       const pc = t.perCheck;
       return `<div class="action"><div class="what">${title}</div>
         <div class="amt">+${money(pc.amount)} per paycheck</div>
@@ -405,17 +407,19 @@
     // State
     const st = r.state;
     const stateCard = st ? `<div class="card"><h3>${esc(st.name)}</h3>
+      ${st.provisional ? `<p class="warn">Provisional: ${esc(st.provisional)}</p>` : ''}
       <dl class="kv">${st.lines.map((l) => `<dt>${esc(l.label)}</dt><dd>${signed(l.value)}</dd>`).join('')}</dl>
       ${st.tax > 0 ? `<p class="warn">Set aside ${money(st.tax)} — due ${niceDate(st.dueDate)}. Nothing is withheld for this tax.</p>` : `<p class="note">No Washington tax projected. Washington has no tax on wages; it only taxes long-term capital gains above ${money(TP.params.states.WA[r.year]?.standardDeduction || 0)}.</p>`}
       <details class="more"><summary>Notes</summary><ul class="plain">${st.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>
     </div>` : '';
 
     // RSU check
-    const rsuCard = r.rsu.length ? `<div class="card"><h3>RSU withholding check</h3>
+    const rsuRows = r.rsu.filter((v) => v.source !== 'other-year');
+    const rsuCard = rsuRows.length ? `<div class="card"><h3>RSU withholding check</h3>
       <div class="scroll-x"><table class="rsu"><thead><tr><th>Vest</th><th>Value</th><th>Withheld</th><th>At ${pct(r.marginal.incomeTax, 0)}</th><th>Short</th></tr></thead><tbody>
-      ${r.rsu.map((v) => `<tr><td>${niceDate(v.date) || '—'}${v.counts ? ` <span class="badge warnb" title="Counts toward your balance">${v.source === 'equity' ? 'eq.' : 'proj.'}</span>` : ''}</td><td>${money(v.value)}</td><td>${money(v.withheld)} <span class="note">(${pct(v.withheldRate, 0)})</span></td><td>${money(v.taxAtMarginal)}</td><td class="${v.shortfall > 0 ? 'pos' : 'neg'}">${signed(v.shortfall)}</td></tr>`).join('')}
+      ${rsuRows.map((v) => `<tr><td>${niceDate(v.date) || '—'}${v.counts ? ` <span class="badge warnb" title="Counts toward your balance">${v.source === 'equity' ? 'eq.' : 'proj.'}</span>` : ''}</td><td>${money(v.value)}</td><td>${money(v.withheld)} <span class="note">(${pct(v.withheldRate, 0)})</span></td><td>${money(v.taxAtMarginal)}</td><td class="${v.shortfall > 0 ? 'pos' : 'neg'}">${signed(v.shortfall)}</td></tr>`).join('')}
       </tbody></table></div>
-      <p class="note">Employers withhold a flat ${pct(TP.params.federal[r.year].supplementalWithholding.rate, 0)} on vests. At your ${pct(r.marginal.incomeTax, 0)} marginal rate, each vest leaves a gap. Total: ${signed(r.rsu.reduce((a, v) => a + v.shortfall, 0))}.</p>
+      <p class="note">Employers withhold a flat ${pct(TP.params.federal[r.year].supplementalWithholding.rate, 0)} on vests. At your ${pct(r.marginal.incomeTax, 0)} marginal rate, each vest leaves a gap. Total: ${signed(rsuRows.reduce((a, v) => a + v.shortfall, 0))}.</p>
       <p class="note">This check is for information: the gap from vests already on your paystub is already reflected in the balance above, through your YTD withholding.</p>
     </div>` : '';
 
