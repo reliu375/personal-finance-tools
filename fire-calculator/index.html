@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FIRE Calculator</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <a class="back" href="../">&larr; All tools</a>
+      <h1>FIRE Calculator</h1>
+      <span class="sub">Can you leave full pay for lower-paid work, through marriage, children and a home? Every figure is in today's dollars.</span>
+    </div>
+    <div class="actions">
+      <button type="button" class="danger" id="reset">Reset to starting values</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="results" aria-label="Results">
+      <p class="readout" id="readout" aria-live="polite"></p>
+
+      <div class="card">
+        <div class="legend">
+          <span><i class="sw invest"></i>Investments</span>
+          <span><i class="dot"></i>You leave full pay</span>
+          <span><i class="sw fi dash"></i>Full FI number (that year's spending &divide; withdrawal rate)</span>
+        </div>
+        <div class="chartbox" id="pChart" role="img" aria-label="Projected investments by age, compared with the full FI number, with a marker at the age you leave full pay. The same figures are in the year-by-year table below."></div>
+        <div class="strip" id="strip" aria-hidden="true"></div>
+      </div>
+
+      <dl class="figs">
+        <div><dt>Earliest transition that holds</dt><dd id="f-early"></dd></div>
+        <div><dt id="f-atlabel">Invested when you leave</dt><dd id="f-at"></dd></div>
+        <div><dt>Lowest point afterwards</dt><dd id="f-min"></dd></div>
+        <div><dt>Work fully optional</dt><dd id="f-opt"></dd></div>
+      </dl>
+
+      <div class="card">
+        <h3>Yearly spending against household pay</h3>
+        <div class="legend">
+          <span><i class="sw base"></i>Everyday</span>
+          <span><i class="sw marriage"></i>Marriage</span>
+          <span><i class="sw kids"></i>Children</span>
+          <span><i class="sw housing"></i>Housing</span>
+          <span><i class="sw income"></i>Household take-home pay</span>
+        </div>
+        <div class="chartbox short" id="cChart" role="img" aria-label="Yearly spending by category, stacked by age, compared with household take-home pay. The same figures are in the year-by-year table below."></div>
+      </div>
+
+      <details class="card table-card">
+        <summary>Year-by-year table</summary>
+        <div class="scroll-x"><table class="years" id="yearTable"></table></div>
+      </details>
+
+      <p class="note">Left out: taxes on withdrawals, Social Security, home equity, college costs, and bad market years beyond the one switch under Assumptions. Pay means take-home. Home prices are assumed to rise with inflation, and buying includes 2% closing costs. "Earliest transition that holds" tries every age up to 70 and picks the first where the money lasts to 90. "Work fully optional" means investments cover that year's spending at your withdrawal rate and every later year to 90 with no paychecks at all.</p>
+    </section>
+
+    <aside class="inputs" id="inputs" aria-label="Inputs"></aside>
+  </main>
+
+  <footer class="foot">
+    Your inputs stay in this browser (localStorage). Nothing is sent anywhere.
+    This is an estimate, not financial advice.
+  </footer>
+
+  <script src="js/fields.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
