@@ -79,6 +79,8 @@
     $('n_' + f.id).value = showValue(f, S[f.id]);
   }
   function writeAll() {
+    // Lower the exit-age slider's floor first, or the browser clamps the new value to the old age.
+    $('r_tage').min = S.age;
     FC.FIELDS.forEach(writeField);
     Object.keys(FC.SWITCHES).forEach((k) => { $(k).checked = S[k]; });
   }
